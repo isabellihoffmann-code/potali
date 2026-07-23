@@ -1,1 +1,736 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Controle de LEDs + PWM com Potenciômetro</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        * { font-family: 'Inter', sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
 
+        body {
+            min-height: 100vh;
+            transition: all 0.5s ease;
+        }
+
+        body.dark-mode {
+            background: linear-gradient(135deg, #0a0e1a 0%, #1a1f35 50%, #0d1225 100%);
+            color: #e2e8f0;
+        }
+
+        body.light-mode {
+            background: linear-gradient(135deg, #f0f4f8 0%, #e2e8f0 50%, #f7fafc 100%);
+            color: #1a202c;
+        }
+
+        .glassmorphism {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+        }
+
+        .dark-mode .glassmorphism {
+            background: rgba(15, 23, 42, 0.7);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .light-mode .glassmorphism {
+            background: rgba(255, 255, 255, 0.7);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+
+        .led-circle {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            transition: all 0.6s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+            margin: 0 auto;
+            cursor: pointer;
+        }
+
+        .led-off {
+            background: #2d3748;
+            box-shadow: inset 0 4px 8px rgba(0, 0, 0, 0.5);
+        }
+
+        .led-on-blue {
+            background: radial-gradient(circle at 35% 35%, #00d4ff, #0080ff);
+            box-shadow: 0 0 30px rgba(0, 180, 255, 0.6),
+                        0 0 60px rgba(0, 180, 255, 0.3);
+            animation: pulse-blue 2s ease-in-out infinite;
+        }
+
+        .led-on-green {
+            background: radial-gradient(circle at 35% 35%, #4ade80, #22c55e);
+            box-shadow: 0 0 30px rgba(74, 222, 128, 0.6),
+                        0 0 60px rgba(74, 222, 128, 0.3);
+            animation: pulse-green 2s ease-in-out infinite;
+        }
+
+        @keyframes pulse-blue {
+            0%, 100% { box-shadow: 0 0 30px rgba(0, 180, 255, 0.6), 0 0 60px rgba(0, 180, 255, 0.3); }
+            50% { box-shadow: 0 0 40px rgba(0, 180, 255, 0.8), 0 0 80px rgba(0, 180, 255, 0.4); }
+        }
+
+        @keyframes pulse-green {
+            0%, 100% { box-shadow: 0 0 30px rgba(74, 222, 128, 0.6), 0 0 60px rgba(74, 222, 128, 0.3); }
+            50% { box-shadow: 0 0 40px rgba(74, 222, 128, 0.8), 0 0 80px rgba(74, 222, 128, 0.4); }
+        }
+
+        /* Bargraph */
+        .bargraph-container {
+            width: 100%;
+            max-width: 300px;
+            margin: 0 auto;
+            padding: 10px 0;
+        }
+
+        .bargraph-track {
+            width: 100%;
+            height: 30px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            overflow: hidden;
+            position: relative;
+            border: 2px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .bargraph-fill {
+            height: 100%;
+            border-radius: 13px;
+            transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            background: linear-gradient(90deg, #f59e0b, #f97316, #ef4444);
+            position: relative;
+            width: 0%;
+        }
+
+        .bargraph-fill::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: linear-gradient(180deg, rgba(255,255,255,0.3) 0%, transparent 100%);
+            border-radius: 13px;
+        }
+
+        .bargraph-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.7rem;
+            opacity: 0.5;
+            margin-top: 4px;
+            padding: 0 4px;
+        }
+
+        .bargraph-value {
+            text-align: center;
+            font-size: 2rem;
+            font-weight: 700;
+            margin-top: 4px;
+            color: #f59e0b;
+            transition: all 0.3s ease;
+        }
+
+        .bargraph-value.pot-value {
+            font-size: 2.5rem;
+        }
+
+        .btn-action {
+            padding: 10px 20px;
+            border-radius: 10px;
+            font-weight: 600;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            border: none;
+            cursor: pointer;
+            font-size: 0.85rem;
+            flex: 1;
+            min-width: 60px;
+        }
+
+        .btn-action:active { transform: scale(0.95); }
+        .btn-action:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; }
+
+        .btn-on-blue {
+            background: linear-gradient(135deg, #2563eb, #3b82f6);
+            color: white;
+            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
+        }
+        .btn-on-blue:hover:not(:disabled) {
+            box-shadow: 0 6px 25px rgba(59, 130, 246, 0.5);
+            transform: translateY(-2px);
+        }
+
+        .btn-on-green {
+            background: linear-gradient(135deg, #059669, #10b981);
+            color: white;
+            box-shadow: 0 4px 15px rgba(16, 185, 129, 0.3);
+        }
+        .btn-on-green:hover:not(:disabled) {
+            box-shadow: 0 6px 25px rgba(16, 185, 129, 0.5);
+            transform: translateY(-2px);
+        }
+
+        .btn-off {
+            background: linear-gradient(135deg, #dc2626, #ef4444);
+            color: white;
+            box-shadow: 0 4px 15px rgba(239, 68, 68, 0.3);
+        }
+        .btn-off:hover:not(:disabled) {
+            box-shadow: 0 6px 25px rgba(239, 68, 68, 0.5);
+            transform: translateY(-2px);
+        }
+
+        .status-pill {
+            padding: 6px 16px;
+            border-radius: 9999px;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.875rem;
+            font-weight: 500;
+            transition: all 0.5s ease;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            transition: all 0.5s ease;
+        }
+        .status-dot.sync { background: #f59e0b; animation: pulse-dot 1.5s ease-in-out infinite; }
+        .status-dot.online { background: #10b981; box-shadow: 0 0 12px rgba(16, 185, 129, 0.5); }
+        .status-dot.offline { background: #ef4444; box-shadow: 0 0 12px rgba(239, 68, 68, 0.3); }
+
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.8); }
+        }
+
+        .btn-theme {
+            padding: 10px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            cursor: pointer;
+            transition: all 0.3s ease;
+            width: 44px;
+            height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+        }
+        .btn-theme:hover { background: rgba(255, 255, 255, 0.2); transform: scale(1.05); }
+
+        .grid-leds {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 24px;
+            width: 100%;
+            max-width: 900px;
+            margin: 0 auto;
+        }
+
+        .led-control-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            padding: 20px 16px;
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            transition: all 0.3s ease;
+        }
+        .led-control-group:hover { background: rgba(255, 255, 255, 0.08); transform: translateY(-2px); }
+
+        .led-label {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            opacity: 0.7;
+            font-weight: 700;
+        }
+
+        .topic-input {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 10px;
+            padding: 10px 16px;
+            color: inherit;
+            width: 100%;
+            font-size: 0.875rem;
+            transition: all 0.3s ease;
+            outline: none;
+        }
+        .topic-input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2); }
+
+        .title-gradient {
+            background: linear-gradient(135deg, #1e3a5f, #2d6da8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        .dark-mode .title-gradient {
+            background: linear-gradient(135deg, #60a5fa, #93c5fd);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .pot-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.8rem;
+            opacity: 0.6;
+            margin-top: -4px;
+        }
+
+        .pot-indicator .pot-icon {
+            animation: spin 2s linear infinite;
+        }
+
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 20px;
+            font-size: 0.65rem;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+        }
+
+        @media (max-width: 640px) {
+            .grid-leds { grid-template-columns: 1fr; }
+            .led-circle { width: 60px; height: 60px; }
+            .bargraph-value { font-size: 1.5rem; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app" class="min-h-screen flex items-center justify-center p-4">
+        <div class="glassmorphism rounded-2xl p-6 md:p-8 w-full max-w-5xl relative">
+            
+            <!-- Header -->
+            <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-bold title-gradient">
+                        💡 Controle IoT com Potenciômetro
+                    </h1>
+                    <p class="text-sm opacity-60 mt-1 font-light">
+                        2 LEDs Digitais + 1 LED PWM controlado por Potenciômetro
+                    </p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button id="themeToggle" class="btn-theme">
+                        <span id="themeIcon">🌙</span>
+                    </button>
+                    <div id="statusPill" class="status-pill bg-opacity-20">
+                        <span id="statusDot" class="status-dot sync"></span>
+                        <span id="statusText" class="text-sm font-medium">Sincronizando...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Topic Input -->
+            <div class="mb-6">
+                <label class="text-xs font-semibold uppercase tracking-wider opacity-60 block mb-2">
+                    📡 Tópico MQTT
+                </label>
+                <input id="topicInput" type="text" value="gerry_sanchez_led_exclusivo/arduino" 
+                       class="topic-input" spellcheck="false">
+            </div>
+
+            <!-- LED Controls Grid -->
+            <div class="grid-leds">
+                <!-- LED 13 (Azul) -->
+                <div class="led-control-group">
+                    <span class="led-label">🔵 LED 13</span>
+                    <div id="ledCircle13" class="led-circle led-off"></div>
+                    <span id="ledStatus13" class="text-sm opacity-60">Inativo</span>
+                    <div class="flex gap-2 w-full justify-center">
+                        <button id="btnOn13" class="btn-action btn-on-blue" disabled>Ligar</button>
+                        <button id="btnOff13" class="btn-action btn-off" disabled>Desligar</button>
+                    </div>
+                </div>
+
+                <!-- LED 12 (Verde) -->
+                <div class="led-control-group">
+                    <span class="led-label">🟢 LED 12</span>
+                    <div id="ledCircle12" class="led-circle led-off"></div>
+                    <span id="ledStatus12" class="text-sm opacity-60">Inativo</span>
+                    <div class="flex gap-2 w-full justify-center">
+                        <button id="btnOn12" class="btn-action btn-on-green" disabled>Ligar</button>
+                        <button id="btnOff12" class="btn-action btn-off" disabled>Desligar</button>
+                    </div>
+                </div>
+
+                <!-- LED 9 (PWM com Potenciômetro) -->
+                <div class="led-control-group">
+                    <span class="led-label">🟡 LED PWM (Pino 9)</span>
+                    <div id="ledCircle9" class="led-circle led-off" style="background: #2d3748;"></div>
+                    <span id="ledStatus9" class="text-sm opacity-60">0%</span>
+                    
+                    <!-- Bargraph -->
+                    <div class="bargraph-container">
+                        <div class="bargraph-track">
+                            <div id="bargraphFill" class="bargraph-fill" style="width: 0%;"></div>
+                        </div>
+                        <div class="bargraph-labels">
+                            <span>0%</span>
+                            <span>50%</span>
+                            <span>100%</span>
+                        </div>
+                        <div id="bargraphValue" class="bargraph-value pot-value">0%</div>
+                    </div>
+
+                    <!-- Indicador do Potenciômetro -->
+                    <div class="pot-indicator">
+                        <span class="pot-icon">🔄</span>
+                        <span>Controle via Potenciômetro (A0)</span>
+                        <span class="status-badge">AO VIVO</span>
+                    </div>
+
+                    <!-- Valor do Potenciômetro (leitura analógica) -->
+                    <div class="w-full text-center text-xs opacity-50">
+                        <span id="potValue">Valor analógico: 0</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="mt-6 text-center text-xs opacity-40 border-t border-gray-200 dark:border-gray-700 pt-4">
+                <span>MQTT via HiveMQ • WebSockets Seguros (8884) • Potenciômetro no pino A0</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // CONFIGURAÇÕES
+        // ==========================================
+        const CONFIG = {
+            broker: 'broker.hivemq.com',
+            port: 8884,
+            useSSL: true,
+            defaultTopic: 'gerry_sanchez_led_exclusivo/arduino'
+        };
+
+        // ==========================================
+        // ESTADO
+        // ==========================================
+        const state = {
+            client: null,
+            isConnected: false,
+            currentTopic: CONFIG.defaultTopic,
+            leds: {
+                13: false,
+                12: false
+            },
+            pwm: 0, // 0-255
+            pwmPercent: 0,
+            potValue: 0,
+            isDarkMode: true
+        };
+
+        // ==========================================
+        // DOM REFERENCES
+        // ==========================================
+        const els = {
+            statusPill: document.getElementById('statusPill'),
+            statusDot: document.getElementById('statusDot'),
+            statusText: document.getElementById('statusText'),
+            topicInput: document.getElementById('topicInput'),
+            themeToggle: document.getElementById('themeToggle'),
+            themeIcon: document.getElementById('themeIcon'),
+            
+            leds: {
+                13: {
+                    circle: document.getElementById('ledCircle13'),
+                    status: document.getElementById('ledStatus13'),
+                    btnOn: document.getElementById('btnOn13'),
+                    btnOff: document.getElementById('btnOff13')
+                },
+                12: {
+                    circle: document.getElementById('ledCircle12'),
+                    status: document.getElementById('ledStatus12'),
+                    btnOn: document.getElementById('btnOn12'),
+                    btnOff: document.getElementById('btnOff12')
+                }
+            },
+            pwm: {
+                circle: document.getElementById('ledCircle9'),
+                status: document.getElementById('ledStatus9'),
+                bargraph: document.getElementById('bargraphFill'),
+                value: document.getElementById('bargraphValue'),
+                potValue: document.getElementById('potValue')
+            }
+        };
+
+        // ==========================================
+        // FUNÇÕES UI
+        // ==========================================
+        function updateStatusUI(status, message) {
+            const dot = els.statusDot;
+            const text = els.statusText;
+            dot.className = 'status-dot';
+            
+            if (status === 'sync') {
+                dot.classList.add('sync');
+                text.textContent = 'Sincronizando...';
+                els.statusPill.className = 'status-pill bg-yellow-500 bg-opacity-20 text-yellow-600 dark:text-yellow-400';
+            } else if (status === 'online') {
+                dot.classList.add('online');
+                text.textContent = 'Sistema Online';
+                els.statusPill.className = 'status-pill bg-emerald-500 bg-opacity-20 text-emerald-600 dark:text-emerald-400';
+            } else if (status === 'offline') {
+                dot.classList.add('offline');
+                text.textContent = 'Offline';
+                els.statusPill.className = 'status-pill bg-red-500 bg-opacity-20 text-red-600 dark:text-red-400';
+            }
+        }
+
+        function updateLEDState(ledNumber, isOn) {
+            const led = els.leds[ledNumber];
+            if (!led) return;
+            
+            state.leds[ledNumber] = isOn;
+            
+            led.circle.className = 'led-circle';
+            if (isOn) {
+                led.circle.classList.add(ledNumber === 13 ? 'led-on-blue' : 'led-on-green');
+            } else {
+                led.circle.classList.add('led-off');
+            }
+            
+            led.status.textContent = isOn ? '🔆 Ativo' : '💤 Inativo';
+            led.status.className = `text-sm font-medium ${isOn ? 'text-blue-400' : 'opacity-60'}`;
+        }
+
+        function updatePWM(value, percent, analogValue) {
+            state.pwm = Math.max(0, Math.min(255, value));
+            state.pwmPercent = percent !== undefined ? percent : Math.round((state.pwm / 255) * 100);
+            
+            if (analogValue !== undefined) {
+                state.potValue = analogValue;
+            }
+            
+            // Atualiza círculo
+            const circle = els.pwm.circle;
+            if (state.pwm === 0) {
+                circle.className = 'led-circle led-off';
+                circle.style.background = '#2d3748';
+                circle.style.boxShadow = 'inset 0 4px 8px rgba(0, 0, 0, 0.5)';
+            } else {
+                circle.className = 'led-circle';
+                const intensity = 0.3 + (state.pwm / 255) * 0.7;
+                const r = Math.round(245 * intensity);
+                const g = Math.round(158 * intensity);
+                const b = Math.round(11 * intensity);
+                circle.style.background = `radial-gradient(circle at 35% 35%, rgba(${r},${g},${b},0.8), rgba(${r},${g},${b},1))`;
+                circle.style.boxShadow = `0 0 ${30 + state.pwmPercent}px rgba(245,158,11,${0.3 + state.pwmPercent/200})`;
+            }
+            
+            // Atualiza bargraph
+            els.pwm.bargraph.style.width = `${state.pwmPercent}%`;
+            els.pwm.value.textContent = `${state.pwmPercent}%`;
+            els.pwm.status.textContent = `${state.pwmPercent}%`;
+            
+            // Atualiza valor do potenciômetro
+            if (state.potValue > 0) {
+                els.pwm.potValue.textContent = `Valor analógico: ${state.potValue} (0-1023)`;
+            }
+        }
+
+        function setButtonsEnabled(enabled) {
+            Object.values(els.leds).forEach(led => {
+                led.btnOn.disabled = !enabled;
+                led.btnOff.disabled = !enabled;
+            });
+        }
+
+        function toggleTheme() {
+            state.isDarkMode = !state.isDarkMode;
+            document.body.classList.toggle('light-mode', !state.isDarkMode);
+            document.body.classList.toggle('dark-mode', state.isDarkMode);
+            els.themeIcon.textContent = state.isDarkMode ? '🌙' : '☀️';
+            localStorage.setItem('theme', state.isDarkMode ? 'dark' : 'light');
+        }
+
+        // ==========================================
+        // MQTT FUNCTIONS
+        // ==========================================
+        function generateClientId() {
+            return 'web_' + Math.random().toString(36).substring(2, 12) + '_' + Date.now().toString(36);
+        }
+
+        function connectMQTT() {
+            const clientId = generateClientId();
+            const client = new Paho.MQTT.Client(CONFIG.broker, CONFIG.port, clientId);
+            state.client = client;
+            
+            client.onConnectionLost = function() {
+                state.isConnected = false;
+                updateStatusUI('offline', 'Conexão perdida');
+                setButtonsEnabled(false);
+                setTimeout(() => connectMQTT(), 5000);
+            };
+            
+            client.onMessageArrived = function(message) {
+                const payload = message.payloadString.trim();
+                console.log('📨 Recebido:', payload);
+                
+                // Processa comando LED
+                if (payload.startsWith('LED:')) {
+                    const partes = payload.split(':');
+                    if (partes.length === 3) {
+                        const ledNum = parseInt(partes[1]);
+                        const estado = parseInt(partes[2]);
+                        if ([13, 12].includes(ledNum)) {
+                            updateLEDState(ledNum, estado === 1);
+                        }
+                    }
+                }
+                // Processa atualização PWM do potenciômetro
+                else if (payload.startsWith('PWM:')) {
+                    const partes = payload.split(':');
+                    if (partes.length === 3) {
+                        const valor = parseInt(partes[1]);
+                        const percent = parseInt(partes[2]);
+                        // O terceiro parâmetro é o valor analógico (opcional)
+                        updatePWM(valor, percent);
+                    } else if (partes.length === 4) {
+                        const valor = parseInt(partes[1]);
+                        const percent = parseInt(partes[2]);
+                        const analog = parseInt(partes[3]);
+                        updatePWM(valor, percent, analog);
+                    }
+                }
+                // Processa status completo
+                else if (payload.startsWith('STATUS_ALL:')) {
+                    const partes = payload.split(':');
+                    if (partes.length === 5) {
+                        updateLEDState(13, parseInt(partes[1]) === 1);
+                        updateLEDState(12, parseInt(partes[2]) === 1);
+                        const pwmVal = parseInt(partes[3]);
+                        const pwmPercent = parseInt(partes[4]);
+                        updatePWM(pwmVal, pwmPercent);
+                    }
+                }
+            };
+            
+            const connectOptions = {
+                useSSL: CONFIG.useSSL,
+                timeout: 10,
+                onSuccess: function() {
+                    state.isConnected = true;
+                    updateStatusUI('online', 'Conectado');
+                    setButtonsEnabled(true);
+                    state.client.subscribe(state.currentTopic);
+                    console.log('📡 Inscrito em:', state.currentTopic);
+                    
+                    // Solicita estado atual
+                    setTimeout(() => {
+                        publishCommand('GET_ALL');
+                    }, 500);
+                },
+                onFailure: function(error) {
+                    state.isConnected = false;
+                    updateStatusUI('offline', 'Falha na conexão');
+                    setButtonsEnabled(false);
+                    setTimeout(() => connectMQTT(), 5000);
+                }
+            };
+            
+            client.connect(connectOptions);
+        }
+
+        function publishCommand(command) {
+            if (!state.isConnected || !state.client) {
+                console.warn('❌ Não conectado');
+                return;
+            }
+            
+            const message = new Paho.MQTT.Message(command);
+            message.destinationName = state.currentTopic;
+            message.qos = 1;
+            state.client.send(message);
+            console.log('📤 Enviado:', command);
+        }
+
+        function changeTopic(newTopic) {
+            if (!state.isConnected || !state.client) return;
+            try {
+                state.client.unsubscribe(state.currentTopic);
+            } catch(e) {}
+            state.currentTopic = newTopic;
+            state.client.subscribe(newTopic);
+            localStorage.setItem('mqtt_topic', newTopic);
+            console.log('📡 Tópico alterado:', newTopic);
+        }
+
+        // ==========================================
+        // EVENT LISTENERS
+        // ==========================================
+        // LEDs Digitais
+        [13, 12].forEach(ledNum => {
+            const led = els.leds[ledNum];
+            led.btnOn.addEventListener('click', () => publishCommand(`LED:${ledNum}:1`));
+            led.btnOff.addEventListener('click', () => publishCommand(`LED:${ledNum}:0`));
+        });
+
+        // Topic Input
+        els.topicInput.addEventListener('change', function() {
+            const newTopic = this.value.trim();
+            if (newTopic && newTopic !== state.currentTopic) {
+                changeTopic(newTopic);
+            }
+        });
+
+        // Theme Toggle
+        els.themeToggle.addEventListener('click', toggleTheme);
+
+        // ==========================================
+        // INICIALIZAÇÃO
+        // ==========================================
+        // Carrega preferências
+        const savedTheme = localStorage.getItem('theme');
+        if (savedTheme === 'light') {
+            state.isDarkMode = false;
+        }
+        toggleTheme();
+
+        const savedTopic = localStorage.getItem('mqtt_topic');
+        if (savedTopic) {
+            els.topicInput.value = savedTopic;
+            state.currentTopic = savedTopic;
+        }
+
+        // Inicializa UI
+        [13, 12].forEach(led => updateLEDState(led, false));
+        updatePWM(0, 0);
+
+        // Conecta MQTT
+        connectMQTT();
+
+        console.log('🚀 Sistema iniciado!');
+        console.log('💡 LED13: Botão ON/OFF');
+        console.log('💡 LED12: Botão ON/OFF');
+        console.log('💡 LED9: PWM controlado por potenciômetro (A0)');
+        console.log('📊 Bargraph atualiza automaticamente com o potenciômetro');
+    </script>
+</body>
+</html>
